@@ -12,23 +12,25 @@ We warmly welcome you to join us in crafting a more user-friendly KWDB documenta
 
 Currently, we are maintaining the following versions of KWDB documentation in different branches:
 
-> **Note**
+> \*\*Note\*\*
 >
 > The `master` branch is set as the latest and default working branch.
 
-| Branch | Documentation Version                  |
-| :----- | :------------------------------------- |
-| `master` | Latest |
-| `3.2.0` | KWDB 3.2.0 |
-| `3.1.0` | KWDB 3.1.0 |
-| `3.0.0` | KWDB 3.0.0 |
-| `2.2.2` | KWDB 2.2.2 |
-| `2.2.1`            | KWDB 2.2.1   |
-| `2.2.0`            | KWDB 2.2.0   |
-| `2.1.0`            | KWDB 2.1.0   |
-| `2.0.4`            | KWDB 2.0.4   |
-| `2.0`            | KWDB 2.0   |
+|Branch|Documentation Version|
+|-|-|
+|`master`|Latest|
+|`3.3.0`|KWDB 3.3.0|
+|`3.2.0`|KWDB 3.2.0|
+|`3.1.0`|KWDB 3.1.0|
+|`3.0.0`|KWDB 3.0.0|
+|`2.2.2`|KWDB 2.2.2|
+|`2.2.1`|KWDB 2.2.1|
+|`2.2.0`|KWDB 2.2.0|
+|`2.1.0`|KWDB 2.1.0|
+|`2.0.4`|KWDB 2.0.4|
+|`2.0`|KWDB 2.0|
 
 ## Contact Us
 
 Feel free to reach out to us via [docs@kwdb.org.cn](mailto:docs@kwdb.org.cn) for any inquiries or continued communication. We value your engagement and look forward to building a stronger KWDB community together!
+
