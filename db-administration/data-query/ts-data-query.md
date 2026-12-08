@@ -118,7 +118,14 @@ id: ts-data-query
 
 ## 插值查询
 
-时间序列数据中，有时会存在缺失和偏离的数据，影响后续数据的使用和分析。KWDB 提供了 `time_bucket_gapfill()` 函数和 `interpolate()` 函数，支持用户对指定窗口间隔的数据进行时间戳对齐，插入缺失的时间戳行，并根据需要选择是否进行补值。
+时间序列数据中，有时会存在缺失和偏离的数据，影响后续数据的使用和分析。KWDB 提供了 `time_bucket_gapfill()` 函数和 `FILL` 子句，支持用户对指定窗口间隔的数据进行时间戳对齐和缺失列填充。
+
+- **时间桶插值查询**：使用 `time_bucket_gapfill()` 函数，面向时间范围的批量插值，按固定时间间隔生成完整时间序列，适用于趋势分析、报表补全等场景。
+- **FILL 子句查询**：使用 `FILL` 子句，对指定查询结果集中缺失列按着制定策略进行填充。
+
+### 时间桶插值查询
+
+KWDB 提供了 `time_bucket_gapfill()` 函数和 `interpolate()` 函数，支持用户对**指定时间范围**内按固定时间间隔进行时间戳对齐，插入缺失的时间戳行，并根据需要选择是否进行补值。
 
 KWDB 的插值函数支持与以下功能联合使用：
 
@@ -144,11 +151,11 @@ SELECT time_bucket_gapfill (time, 86400) AS a, max(c1) FROM t1 GROUP BY a;
 
 :::
 
-### 前提条件
+#### 前提条件
 
 用户是 `admin` 角色的成员或者拥有目标表的 SELECT 权限。默认情况下，`root` 用户属于 `admin` 角色。
 
-### 语法格式
+#### 语法格式
 
 - 插入缺失时间戳行但不补值
 
@@ -173,7 +180,7 @@ SELECT time_bucket_gapfill (time, 86400) AS a, max(c1) FROM t1 GROUP BY a;
     [OFFSET <m>];
     ```
 
-### 参数说明
+#### 参数说明
 
 | 参数 | 说明 |
 | --- | --- |
@@ -189,7 +196,7 @@ SELECT time_bucket_gapfill (time, 86400) AS a, max(c1) FROM t1 GROUP BY a;
 | `expression_2` | 补值模式，支持常量值（constant）、前值（prev）、后值（next）、线性值（linear）和 NULL。补值结果类型应与原始值一致。 |
 | `alias_2` | 可选参数，为补值结果起的别名，便于后续引用。|
 
-### 语法示例
+#### 语法示例
 
 以下示例假设用户已创建时序表 `t1`, `t2`, 并向表内写入对应的数值。
 
@@ -312,7 +319,249 @@ INSERT INTO t2 (time, device_id, temperature, humidity) VALUES ('2024-09-01 12:0
     2024-08-08 00:00:00.000| 25.36774193548387|
     (8 rows)
     ```
-  
+
+### ### FILL 子句查询
+
+`FILL` 子句用于指定查询结果中缺失列的填充模式，支持的查询场景：
+- 某一设备/多设备、指定时间点的单列/多列补值；
+- 某一设备/多设备、指定时间范围的单列/多列补值；
+- 某一设备/多设备的单列/多列补值；
+- 不指定 `WHERE` 条件，必须指定 `GROUP BY`，按着分组列进行分组聚合后的单列/多列补值；
+- 与 `time_bucket_gapfill` 函数结合使用，先补充缺失行，再对结果进行缺失列的补充；
+
+#### 前提条件
+
+用户是 `admin` 角色的成员或者拥有目标表的 SELECT 权限。默认情况下，`root` 用户属于 `admin` 角色。
+
+#### 语法格式
+
+```sql
+SELECT <select_list> FROM <table_name>
+  [WHERE <search_condition>]
+  [GROUP BY <grouping_list>]
+  FILL( <fill_spec> )
+  [ORDER BY <order_list>];
+
+  fill_spec:
+  EXACT
+  | PREVIOUS [, <before_range>]
+  | NEXT [, <after_range>]
+  | CLOSER [, <close_range>]
+  | LINEAR [, <before_range>] [, <after_range>]
+  | CONSTANT , <const>
+```
+
+#### 参数说明
+
+| 参数 | 说明 |
+| --- | --- |
+| `select_list`      | 投影列，支持单列、多列，不支持表达式。 |
+| `table_name`       | 查询表，只允许使用单表，不支持子查询。 |
+| `search_condition` | 可选。查询条件，支持 primary tag、时间范围，或其它合法列。支持 `=`、`<>／!=`、`>`、`>=`、`<`、<`=`、`IN/NOT IN`、`BETWEEN`、`IS [NOT] NULL`、`IS [NOT] DISTINCT FROM`、及 `AND／OR／NOT` 组合 |
+| `grouping_list`    | 聚合列。 |
+| `fill_spec`        | 支持 `EXACT`、`PREVIOUS`、`NEXT`、`CLOSER`、`LINEAR`、`CONSTANT` 六种策略。<br >- `EXACT`：原值，如果查询时间点无数据，返回 NULL。<br >- `PREVIOUS`：向前取最近一条，可指定向前查找时间窗口。<br >- `NEXT`：向前取最近一条，可指定向前查找时间窗口。<br >- `CLOSER`：取前后距离最近的一条，可指定查找窗口。<br >- `LINEAR`：根据前后距离最近的有效数据做线性插值填充，可限定前后查找窗口。<br >- `CONSTANT`：常量，支持 BOOL、INT、FLOAT、字符串类型，实际可填充的列类型由运行时兼容性决定。|
+| `order_list`       | 排序列 |
+| `before_range` | 可选参数，整数常量，单位 ms。指定向前查找的时间窗口范围。取值必须大于等于 0，否则报错。 |
+| `after_range` | 可选参数，整数常量，单位 ms。`NEXT` 策略指定向后查找范围；`LINEAR` 策略指定向后查找范围（`before_range` 指定向前）。取值必须大于等于 0，否则报错。 |
+| `close_range` | 可选参数，整数常量，单位 ms。`CLOSER` 策略指定前后查找范围。取值必须大于等于 0，否则报错。 |
+
+各数据类型支持的填充方式如下表所示：
+
+| 数据类型 | 支持的填充方式 |
+| --- | --- |
+| BOOL                           | EXACT、PREVIOUS、NEXT、CLOSER、CONSTANT |
+| INT2、INT4、INT8               | EXACT、PREVIOUS、NEXT、CLOSER、CONSTANT、LINEAR |
+| FLOAT4、FLOAT8                 | EXACT、PREVIOUS、NEXT、CLOSER、CONSTANT、LINEAR |
+| CHAR、NCHAR、VARCHAR、NVARCHAR | EXACT、PREVIOUS、NEXT、CLOSER、CONSTANT |
+| VARBYTES                       | EXACT、PREVIOUS、NEXT、CLOSER、CONSTANT |
+
+#### 语法示例
+
+```sql
+-- 创建时序库
+CREATE TS DATABASE tsdb;
+USE tsdb;
+-- 创建时序表
+CREATE TABLE metric (
+    k_timestamp TIMESTAMPTZ NOT NULL,
+    temperature FLOAT8,
+    humidity FLOAT8,
+    status BOOL
+) TAGS (
+    plant_id VARCHAR(8) NOT NULL,
+    device_id VARCHAR(8) NOT NULL,
+    region VARCHAR(16)
+) PRIMARY TAGS (plant_id, device_id);
+
+--插入示例数据
+INSERT INTO metric VALUES
+('2025-11-26 13:39:00+00:00', 90.0, 35.1, true, '1002', '101', '天津'),
+('2025-11-26 13:40:00+00:00', NULL, 35.1, true, '1002', '101', '天津'),
+('2025-11-26 13:42:00+00:00', 90.1, 35.1, true, '1002', '101', '天津'),
+('2025-11-26 13:43:00+00:00', NULL, NULL, true, '1002', '101', '天津'),
+('2025-11-26 13:44:00+00:00', NULL, NULL, true, '1002', '101', '天津'),
+('2025-11-26 13:45:00+00:00', 90.2, 35.2, true, '1002', '101', '天津'),
+('2025-11-26 13:39:00+00:00', 50.0, 60.0, false, '1002', '102', '天津'),
+('2025-11-26 13:40:00+00:00', NULL, 60.0, false, '1002', '102', '天津'),
+('2025-11-26 13:42:00+00:00', 51.0, 61.0, false, '1002', '102', '天津'),
+('2025-11-26 13:45:00+00:00', 52.0, 62.0, false, '1002', '102', '天津'),
+('2025-11-26 13:39:00+00:00', 10.0, 20.0, false, '1003', '101', '唐山'),
+('2025-11-26 13:40:00+00:00', NULL, 20.0, false, '1003', '101', '唐山'),
+('2025-11-26 13:42:00+00:00', 11.0, 21.0, false, '1003', '101', '唐山'),
+('2025-11-26 13:45:00+00:00', 12.0, 22.0, false, '1003', '101', '唐山');
+```
+
+- 指定设备、指定具体时间点，使用原值填充（EXACT）查询
+
+```sql
+select k_timestamp, temperature, humidity
+from tsdb.metric
+where
+  device_id = '101'
+  and plant_id = '1002'
+  and k_timestamp = '2025-11-26 13:44:00+00:00' fill(exact);
+
+          k_timestamp          | data1 | data2
+----------------------------+-------+-------
+  2025-11-26 13:44:00+00:00 | NULL  | NULL
+(1 row)
+```
+
+- 指定时间范围，使用前值填充（PREVIOUS）查询
+
+```sql
+select k_timestamp, region, temperature, status
+from metric
+where
+  k_timestamp >= '2025-11-26 13:40:00+00:00'
+  and k_timestamp <= '2025-11-26 13:44:00+00:00'
+  and plant_id = '1002'
+  and device_id = '101' fill(previous)
+order by k_timestamp;
+
+        k_timestamp        | region | temperature | status
+----------------------------+--------+-------------+---------
+  2025-11-26 13:40:00+00:00 | 天津   | NULL        |  true
+  2025-11-26 13:42:00+00:00 | 天津   |        90.1 |  true
+  2025-11-26 13:43:00+00:00 | 天津   |        90.1 |  true
+  2025-11-26 13:44:00+00:00 | 天津   |        90.1 |  true
+```
+
+- 多设备，使用后值填充（NEXT）进行多列补值，并且指定查找范围
+
+```sql
+select plant_id, device_id, k_timestamp, temperature
+from metric
+where
+  plant_id in ('1002', '1003')
+  and device_id in ('101', '102') fill(next,20)
+order by
+  plant_id,
+  device_id,
+  k_timestamp;
+
+  plant_id | device_id |        k_timestamp        | temperature
+-----------+-----------+---------------------------+--------------
+  1002     | 101       | 2025-11-26 13:39:00+00:00 |          90
+  1002     | 101       | 2025-11-26 13:40:00+00:00 | NULL
+  1002     | 101       | 2025-11-26 13:42:00+00:00 |        90.1
+  1002     | 101       | 2025-11-26 13:43:00+00:00 | NULL
+  1002     | 101       | 2025-11-26 13:44:00+00:00 | NULL
+  1002     | 101       | 2025-11-26 13:45:00+00:00 |        90.2
+  1002     | 102       | 2025-11-26 13:39:00+00:00 |          50
+  1002     | 102       | 2025-11-26 13:40:00+00:00 | NULL
+  1002     | 102       | 2025-11-26 13:42:00+00:00 |          51
+  1002     | 102       | 2025-11-26 13:45:00+00:00 |          52
+  1003     | 101       | 2025-11-26 13:39:00+00:00 |          10
+  1003     | 101       | 2025-11-26 13:40:00+00:00 | NULL
+  1003     | 101       | 2025-11-26 13:42:00+00:00 |          11
+  1003     | 101       | 2025-11-26 13:45:00+00:00 |          12
+(14 rows)
+```
+
+- 不带时间范围，使用最近值填充（CLOSER）查询
+
+```sql
+select k_timestamp, region, temperature, status
+from metric
+where
+  plant_id = '1002'
+  and device_id = '101' fill(CLOSER)
+order by k_timestamp;
+
+          k_timestamp        | region | temperature | status
+----------------------------+--------+-------------+---------
+  2025-11-26 13:39:00+00:00 | 天津   |          90 |  true
+  2025-11-26 13:40:00+00:00 | 天津   |          90 |  true
+  2025-11-26 13:42:00+00:00 | 天津   |        90.1 |  true
+  2025-11-26 13:43:00+00:00 | 天津   |        90.1 |  true
+  2025-11-26 13:44:00+00:00 | 天津   |        90.2 |  true
+  2025-11-26 13:45:00+00:00 | 天津   |        90.2 |  true
+(6 rows)
+```
+
+- 不带 WHERE 条件，使用常量填充（CONSTANT）查询
+
+```sql
+SELECT time_bucket_gapfill(k_timestamp, '1m') AS bucket,
+       plant_id, device_id, avg(temperature) AS avg_temperature
+FROM metric
+GROUP BY 1, plant_id, device_id
+FILL(CONSTANT,90.5)
+ORDER BY plant_id, device_id, bucket;
+
+           bucket           | plant_id | device_id | avg_temperature
+----------------------------+----------+-----------+------------------
+  2025-11-26 13:39:00+00:00 | 1002     | 101       |              90
+  2025-11-26 13:40:00+00:00 | 1002     | 101       |            90.5
+  2025-11-26 13:41:00+00:00 | 1002     | 101       |            90.5
+  2025-11-26 13:42:00+00:00 | 1002     | 101       |            90.1
+  2025-11-26 13:43:00+00:00 | 1002     | 101       |            90.5
+  2025-11-26 13:44:00+00:00 | 1002     | 101       |            90.5
+  2025-11-26 13:45:00+00:00 | 1002     | 101       |            90.2
+  2025-11-26 13:39:00+00:00 | 1002     | 102       |              50
+  2025-11-26 13:40:00+00:00 | 1002     | 102       |            90.5
+  2025-11-26 13:41:00+00:00 | 1002     | 102       |            90.5
+  2025-11-26 13:42:00+00:00 | 1002     | 102       |              51
+  2025-11-26 13:43:00+00:00 | 1002     | 102       |            90.5
+  2025-11-26 13:44:00+00:00 | 1002     | 102       |            90.5
+  2025-11-26 13:45:00+00:00 | 1002     | 102       |              52
+  2025-11-26 13:39:00+00:00 | 1003     | 101       |              10
+  2025-11-26 13:40:00+00:00 | 1003     | 101       |            90.5
+  2025-11-26 13:41:00+00:00 | 1003     | 101       |            90.5
+  2025-11-26 13:42:00+00:00 | 1003     | 101       |              11
+  2025-11-26 13:43:00+00:00 | 1003     | 101       |            90.5
+  2025-11-26 13:44:00+00:00 | 1003     | 101       |            90.5
+  2025-11-26 13:45:00+00:00 | 1003     | 101       |              12
+(21 rows)
+```
+
+- FILL 和 time_bucket_gapfill 联合使用，使用线性插值填充（LINEAR）查询
+
+```sql
+SELECT time_bucket_gapfill(k_timestamp, '1m') AS bucket,
+    plant_id, device_id,
+    avg(temperature) AS avg_temperature
+FROM metric
+WHERE k_timestamp >= '2025-11-26 13:37:00+00:00'
+  AND k_timestamp <= '2025-11-26 13:45:00+00:00'
+  AND plant_id = '1002' AND device_id = '101'
+GROUP BY 1, plant_id, device_id FILL(LINEAR)
+ORDER BY plant_id, device_id, bucket;
+
+
+          bucket           | plant_id | device_id |  avg_temperature
+----------------------------+----------+-----------+--------------------
+  2025-11-26 13:39:00+00:00 | 1002     | 101       |                90
+  2025-11-26 13:40:00+00:00 | 1002     | 101       | 90.03333333333333
+  2025-11-26 13:41:00+00:00 | 1002     | 101       | 90.06666666666666
+  2025-11-26 13:42:00+00:00 | 1002     | 101       |              90.1
+  2025-11-26 13:43:00+00:00 | 1002     | 101       | 90.13333333333333
+  2025-11-26 13:44:00+00:00 | 1002     | 101       | 90.16666666666667
+  2025-11-26 13:45:00+00:00 | 1002     | 101       |              90.2
+(7 rows)
+```
+
 ## 最值上下文查询
 
 KWDB 的最值上下文查询功能允许用户在使用 `min` 或 `max` 聚合函数查询最小值或最大值的同时，获取该最值所在行的其他列数据。该功能突破了标准 SQL 的语法限制，使用户能够在一次查询中获得最值数据的完整上下文信息。
