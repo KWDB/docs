@@ -109,7 +109,14 @@ For details about the parameters used to query time-series data, see [SQL Refere
 
 ## Interpolation Query
 
-In some cases, time-series data may be missing or contain gaps, which can affect the usage and analysis of subsequent data. KWDB provides the `time_bucket_gapfill()` and `interpolate()` functions to address this issue. These functions support aligning timestamps based on specified intervals and filling missing TIMESTAMP-typed column values.
+In some cases, time-series data may be missing or contain gaps, which can affect the usage and analysis of subsequent data.KWDB supports the following two interpolation query methods:
+
+- **Time bucket gapfill query**: Uses the `time_bucket_gapfill()` function for batch interpolation over a time range, generating a complete time series at fixed time intervals. It is suitable for scenarios such as trend analysis and report data completion.
+- **FILL clause query**: Uses the `FILL` clause to fill missing columns in the specified query result set according to a designated strategy.
+
+### Time bucket interpolation query
+
+KaiwuDB provides the `time_bucket_gapfill()` and `interpolate()` functions to address this issue. These functions support aligning timestamps based on specified intervals and filling missing TIMESTAMP-typed column values.
 
 The interpolation functions can work with the following:
 
@@ -135,11 +142,11 @@ SELECT time_bucket_gapfill (time, 86400) AS a, max(c1) FROM t1 GROUP BY a;
 
 :::
 
-### Privileges
+#### Privileges
 
 The user must be a member of the `admin` role or have been granted the `SELECT` privilege on the specified table(s). By default, the `root` user belongs to the `admin` role.
 
-### Syntax
+#### Syntax
 
 - Perform interpolation queries without filling missing values:
 
@@ -164,7 +171,7 @@ The user must be a member of the `admin` role or have been granted the `SELECT` 
     [OFFSET <m>];
     ```
 
-### Parameters
+#### Parameters
 
 | Parameter | Description |
 | --- | --- |
@@ -180,7 +187,7 @@ The user must be a member of the `admin` role or have been granted the `SELECT` 
 | `expression_2` | Interpolation mode, supporting constant, prev, next, linear, and null. The data type of the filled values must be consistent with that of the original data. |
 | `alias_2` | Optional. An alias for the interpolation results, which makes queries more readable and understandable.|
 
-### Examples
+#### Examples
 
 These examples assume that you have created two time-series tables and inserted data into them.
 
@@ -297,6 +304,248 @@ INSERT INTO t2 (time, device_id, temperature, humidity) VALUES ('2024-09-01 12:0
     2024-08-08 00:00:00.000| 25.36774193548387|
     (8 rows)
     ```
+
+### FILL Clause Query
+
+The FILL clause is used to specify the filling mode for missing columns in query results. Supported query scenarios:
+- Single-column/multi-column value filling for one or more devices at specified time points.
+- Single-column/multi-column value filling for one or more devices within a specified time range.
+- Single-column/multi-column value filling for one or more devices.
+- When no WHERE condition is specified, `GROUP BY` must be specified to perform single-column/multi-column value filling after grouping and aggregation by grouping columns.
+- Used in combination with the `time_bucket_gapfill` function to fill missing rows first, and then fill missing columns in the result.
+
+#### Privileges
+
+The user must be a member of the `admin` role or have been granted the `SELECT` privilege on the specified table(s). By default, the `root` user belongs to the `admin` role.
+
+#### Syntax
+
+```sql
+SELECT <select_list> FROM <table_name>
+  [WHERE <search_condition>]
+  [GROUP BY <grouping_list>]
+  FILL( <fill_spec> )
+  [ORDER BY <order_list>];
+
+  fill_spec:
+  EXACT
+  | PREVIOUS [, <before_range>]
+  | NEXT [, <after_range>]
+  | CLOSER [, <close_range>]
+  | LINEAR [, <before_range>] [, <after_range>]
+  | CONSTANT , <const>
+```
+
+#### Parameters
+
+| Parameter | Description |
+| --- | --- |
+| `select_list`      | Projection columns, support single or multiple columns; expressions are not supported. |
+| `table_name`       | Single-table queries are allowed only; subqueries are not supported. |
+| `search_condition` | Optional.Query conditions support primary tag, time range, or other valid columns. Supported operators include `=`、`<>／!=`、`>`、`>=`、`<`、<`=`、`IN/NOT IN`、`BETWEEN`、`IS [NOT] NULL`、`IS [NOT] DISTINCT FROM`,and combinations with `AND／OR／NOT`. |
+| `grouping_list`    | Aggregate column. |
+| `fill_spec`        | Supports six strategies: `EXACT`、`PREVIOUS`、`NEXT`、`CLOSER`、`LINEAR`、`CONSTANT`. <br >- `EXACT`: Original value. Returns NULL if no data exists at the queried timestamp. <br >- `PREVIOUS`: Fetch the nearest preceding record, with a configurable lookback time window. <br >- `NEXT`: Fetch the nearest subsequent record, with a configurable lookforward time window. <br >- `CLOSER`: Fetch the nearest record from either side, with a configurable search window. <br >- `LINEAR`: Fill values by linear interpolation based on the nearest valid preceding and subsequent data, with configurable preceding and subsequent search windows. <br >- `CONSTANT`: Constant value. Supports BOOL, INT, FLOAT and string types. The actual column types available for filling are determined by runtime compatibility. |
+| `order_list`       | Sort column. |
+| `before_range` | Optional, integer constant, unit: ms. Specifies the time window range for forward lookup. The value must be greater than or equal to 0; otherwise, an error will be reported. |
+| `after_range` | Optional, integer constant, unit: ms. The `NEXT` strategy specifies the backward search range; the `LINEAR` strategy specifies the backward search range (`before_range` specifies the forward search range).The value must be greater than or equal to 0; otherwise, an error will be reported. |
+| `close_range` | Optional , integer constant, unit: ms. `CLOSER` 策略指定前后查找范围。The value must be greater than or equal to 0; otherwise, an error will be reported. |
+
+The filling methods supported by each data type are shown in the table below:
+
+| Data Type | Supported Filling Methods |
+| --- | --- |
+| BOOL                           | EXACT、PREVIOUS、NEXT、CLOSER、CONSTANT |
+| INT2、INT4、INT8               | EXACT、PREVIOUS、NEXT、CLOSER、CONSTANT、LINEAR |
+| FLOAT4、FLOAT8                 | EXACT、PREVIOUS、NEXT、CLOSER、CONSTANT、LINEAR |
+| CHAR、NCHAR、VARCHAR、NVARCHAR | EXACT、PREVIOUS、NEXT、CLOSER、CONSTANT |
+| VARBYTES                       | EXACT、PREVIOUS、NEXT、CLOSER、CONSTANT |
+
+#### Example
+
+```sql
+-- Create ts database
+CREATE TS DATABASE tsdb;
+USE tsdb;
+-- Create time-series table
+CREATE TABLE metric (
+    k_timestamp TIMESTAMPTZ NOT NULL,
+    temperature FLOAT8,
+    humidity FLOAT8,
+    status BOOL
+) TAGS (
+    plant_id VARCHAR(8) NOT NULL,
+    device_id VARCHAR(8) NOT NULL,
+    region VARCHAR(16)
+) PRIMARY TAGS (plant_id, device_id);
+
+-- Insert sample data
+INSERT INTO metric VALUES
+('2025-11-26 13:39:00+00:00', 90.0, 35.1, true, '1002', '101', '天津'),
+('2025-11-26 13:40:00+00:00', NULL, 35.1, true, '1002', '101', '天津'),
+('2025-11-26 13:42:00+00:00', 90.1, 35.1, true, '1002', '101', '天津'),
+('2025-11-26 13:43:00+00:00', NULL, NULL, true, '1002', '101', '天津'),
+('2025-11-26 13:44:00+00:00', NULL, NULL, true, '1002', '101', '天津'),
+('2025-11-26 13:45:00+00:00', 90.2, 35.2, true, '1002', '101', '天津'),
+('2025-11-26 13:39:00+00:00', 50.0, 60.0, false, '1002', '102', '天津'),
+('2025-11-26 13:40:00+00:00', NULL, 60.0, false, '1002', '102', '天津'),
+('2025-11-26 13:42:00+00:00', 51.0, 61.0, false, '1002', '102', '天津'),
+('2025-11-26 13:45:00+00:00', 52.0, 62.0, false, '1002', '102', '天津'),
+('2025-11-26 13:39:00+00:00', 10.0, 20.0, false, '1003', '101', '唐山'),
+('2025-11-26 13:40:00+00:00', NULL, 20.0, false, '1003', '101', '唐山'),
+('2025-11-26 13:42:00+00:00', 11.0, 21.0, false, '1003', '101', '唐山'),
+('2025-11-26 13:45:00+00:00', 12.0, 22.0, false, '1003', '101', '唐山');
+```
+
+- Query with original value filling (EXACT) for specified devices and specific time points
+
+```sql
+select k_timestamp, temperature, humidity
+from tsdb.metric
+where
+  device_id = '101'
+  and plant_id = '1002'
+  and k_timestamp = '2025-11-26 13:44:00+00:00' fill(exact);
+
+          k_timestamp          | data1 | data2
+----------------------------+-------+-------
+  2025-11-26 13:44:00+00:00 | NULL  | NULL
+(1 row)
+```
+
+- Query with a specified time range and fill with previous values (PREVIOUS)
+
+```sql
+select k_timestamp, region, temperature, status
+from metric
+where
+  k_timestamp >= '2025-11-26 13:40:00+00:00'
+  and k_timestamp <= '2025-11-26 13:44:00+00:00'
+  and plant_id = '1002'
+  and device_id = '101' fill(previous)
+order by k_timestamp;
+
+        k_timestamp        | region | temperature | status
+----------------------------+--------+-------------+---------
+  2025-11-26 13:40:00+00:00 | 天津   | NULL        |  true
+  2025-11-26 13:42:00+00:00 | 天津   |        90.1 |  true
+  2025-11-26 13:43:00+00:00 | 天津   |        90.1 |  true
+  2025-11-26 13:44:00+00:00 | 天津   |        90.1 |  true
+```
+
+- Multi-device, use post-value filling (NEXT) to fill values across multiple columns, and specify the lookup range
+
+```sql
+select plant_id, device_id, k_timestamp, temperature
+from metric
+where
+  plant_id in ('1002', '1003')
+  and device_id in ('101', '102') fill(next,20)
+order by
+  plant_id,
+  device_id,
+  k_timestamp;
+
+  plant_id | device_id |        k_timestamp        | temperature
+-----------+-----------+---------------------------+--------------
+  1002     | 101       | 2025-11-26 13:39:00+00:00 |          90
+  1002     | 101       | 2025-11-26 13:40:00+00:00 | NULL
+  1002     | 101       | 2025-11-26 13:42:00+00:00 |        90.1
+  1002     | 101       | 2025-11-26 13:43:00+00:00 | NULL
+  1002     | 101       | 2025-11-26 13:44:00+00:00 | NULL
+  1002     | 101       | 2025-11-26 13:45:00+00:00 |        90.2
+  1002     | 102       | 2025-11-26 13:39:00+00:00 |          50
+  1002     | 102       | 2025-11-26 13:40:00+00:00 | NULL
+  1002     | 102       | 2025-11-26 13:42:00+00:00 |          51
+  1002     | 102       | 2025-11-26 13:45:00+00:00 |          52
+  1003     | 101       | 2025-11-26 13:39:00+00:00 |          10
+  1003     | 101       | 2025-11-26 13:40:00+00:00 | NULL
+  1003     | 101       | 2025-11-26 13:42:00+00:00 |          11
+  1003     | 101       | 2025-11-26 13:45:00+00:00 |          12
+(14 rows)
+```
+
+- Query without a time range, filled with the nearest value (CLOSER)
+
+```sql
+select k_timestamp, region, temperature, status
+from metric
+where
+  plant_id = '1002'
+  and device_id = '101' fill(CLOSER)
+order by k_timestamp;
+
+          k_timestamp        | region | temperature | status
+----------------------------+--------+-------------+---------
+  2025-11-26 13:39:00+00:00 | 天津   |          90 |  true
+  2025-11-26 13:40:00+00:00 | 天津   |          90 |  true
+  2025-11-26 13:42:00+00:00 | 天津   |        90.1 |  true
+  2025-11-26 13:43:00+00:00 | 天津   |        90.1 |  true
+  2025-11-26 13:44:00+00:00 | 天津   |        90.2 |  true
+  2025-11-26 13:45:00+00:00 | 天津   |        90.2 |  true
+(6 rows)
+```
+
+- Query without WHERE condition, filled with constants (CONSTANT)
+
+```sql
+SELECT time_bucket_gapfill(k_timestamp, '1m') AS bucket,
+       plant_id, device_id, avg(temperature) AS avg_temperature
+FROM metric
+GROUP BY 1, plant_id, device_id
+FILL(CONSTANT,90.5)
+ORDER BY plant_id, device_id, bucket;
+
+           bucket           | plant_id | device_id | avg_temperature
+----------------------------+----------+-----------+------------------
+  2025-11-26 13:39:00+00:00 | 1002     | 101       |              90
+  2025-11-26 13:40:00+00:00 | 1002     | 101       |            90.5
+  2025-11-26 13:41:00+00:00 | 1002     | 101       |            90.5
+  2025-11-26 13:42:00+00:00 | 1002     | 101       |            90.1
+  2025-11-26 13:43:00+00:00 | 1002     | 101       |            90.5
+  2025-11-26 13:44:00+00:00 | 1002     | 101       |            90.5
+  2025-11-26 13:45:00+00:00 | 1002     | 101       |            90.2
+  2025-11-26 13:39:00+00:00 | 1002     | 102       |              50
+  2025-11-26 13:40:00+00:00 | 1002     | 102       |            90.5
+  2025-11-26 13:41:00+00:00 | 1002     | 102       |            90.5
+  2025-11-26 13:42:00+00:00 | 1002     | 102       |              51
+  2025-11-26 13:43:00+00:00 | 1002     | 102       |            90.5
+  2025-11-26 13:44:00+00:00 | 1002     | 102       |            90.5
+  2025-11-26 13:45:00+00:00 | 1002     | 102       |              52
+  2025-11-26 13:39:00+00:00 | 1003     | 101       |              10
+  2025-11-26 13:40:00+00:00 | 1003     | 101       |            90.5
+  2025-11-26 13:41:00+00:00 | 1003     | 101       |            90.5
+  2025-11-26 13:42:00+00:00 | 1003     | 101       |              11
+  2025-11-26 13:43:00+00:00 | 1003     | 101       |            90.5
+  2025-11-26 13:44:00+00:00 | 1003     | 101       |            90.5
+  2025-11-26 13:45:00+00:00 | 1003     | 101       |              12
+(21 rows)
+```
+
+- Query using FILL together with time_bucket_gapfill with linear interpolation (LINEAR) for filling
+
+```sql
+SELECT time_bucket_gapfill(k_timestamp, '1m') AS bucket,
+    plant_id, device_id,
+    avg(temperature) AS avg_temperature
+FROM metric
+WHERE k_timestamp >= '2025-11-26 13:37:00+00:00'
+  AND k_timestamp <= '2025-11-26 13:45:00+00:00'
+  AND plant_id = '1002' AND device_id = '101'
+GROUP BY 1, plant_id, device_id FILL(LINEAR)
+ORDER BY plant_id, device_id, bucket;
+
+
+          bucket           | plant_id | device_id |  avg_temperature
+----------------------------+----------+-----------+--------------------
+  2025-11-26 13:39:00+00:00 | 1002     | 101       |                90
+  2025-11-26 13:40:00+00:00 | 1002     | 101       | 90.03333333333333
+  2025-11-26 13:41:00+00:00 | 1002     | 101       | 90.06666666666666
+  2025-11-26 13:42:00+00:00 | 1002     | 101       |              90.1
+  2025-11-26 13:43:00+00:00 | 1002     | 101       | 90.13333333333333
+  2025-11-26 13:44:00+00:00 | 1002     | 101       | 90.16666666666667
+  2025-11-26 13:45:00+00:00 | 1002     | 101       |              90.2
+(7 rows)
+```
 
 ## Contextual Min/Max Query
 
