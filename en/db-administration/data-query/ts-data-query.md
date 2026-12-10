@@ -116,7 +116,7 @@ In some cases, time-series data may be missing or contain gaps, which can affect
 
 ### Time bucket interpolation query
 
-KaiwuDB provides the `time_bucket_gapfill()` and `interpolate()` functions to address this issue. These functions support aligning timestamps based on specified intervals and filling missing TIMESTAMP-typed column values.
+KWDB provides the `time_bucket_gapfill()` and `interpolate()` functions to address this issue. These functions support aligning timestamps based on specified intervals and filling missing TIMESTAMP-typed column values.
 
 The interpolation functions can work with the following:
 
